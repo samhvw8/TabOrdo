@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { createTabSearch } from "./tabsearch.ts";
 import { parseCommand, type SearchResult } from "./search.ts";
-import { resolveView, readingListRows, duplicateTabs, firstSelectable, nextSelectable, VIEW_ROW_CAP, type ViewContext } from "./views.ts";
+import { resolveView, readingListRows, duplicateTabs, firstSelectable, nextSelectable, mixedCommandRows, MIXED_COMMAND_LIMIT, VIEW_ROW_CAP, type ViewContext } from "./views.ts";
 
 function tab(id: number, fields: Partial<SearchResult> = {}): SearchResult {
   return {
@@ -298,5 +298,41 @@ describe("views opened with nothing typed", () => {
     // The overview's other sections add rows too, so only the shown count is exact here.
     expect(rows.at(-1)!.title).toMatch(/^Showing 98 of (\d+), type to narrow$/);
     expect(Number(rows.at(-1)!.title.match(/of (\d+)/)![1])).toBeGreaterThan(98);
+  });
+});
+
+describe("mixedCommandRows", () => {
+  it("lists matching commands under a Commands divider", () => {
+    const rows = mixedCommandRows("zoom");
+    expect(rows[0]).toMatchObject({ type: "divider", title: "Commands" });
+    expect(rows.slice(1).map((r) => r.command)).toEqual(["zoomin", "zoomout", "zoomreset"]);
+    expect(rows[1]).toMatchObject({ type: "command", id: "cmd-zoomin", title: "Zoom in on the active tab", url: "" });
+  });
+
+  it("adds nothing, not even the divider, when no command matches or the query is too short", () => {
+    expect(mixedCommandRows("github")).toEqual([]);
+    expect(mixedCommandRows("z")).toEqual([]);
+    expect(mixedCommandRows("zo")).toEqual([]);
+    expect(mixedCommandRows("open")).toEqual([]);
+    expect(mixedCommandRows("  ")).toEqual([]);
+  });
+
+  it("caps the section", () => {
+    expect(mixedCommandRows("copy").filter((r) => r.type === "command")).toHaveLength(MIXED_COMMAND_LIMIT);
+  });
+
+  // The promise of the mixed list: a tab ranked for the query stays the first selectable row.
+  it("keeps a tab match as the first selectable row", () => {
+    const tab = { type: "tab", id: "1", title: "Zoom meeting", url: "https://zoom.us", tabId: 1 } as const;
+    const rows = [tab, ...mixedCommandRows("zoom")];
+    expect(rows[firstSelectable(rows)]).toBe(tab);
+    expect(firstSelectable(mixedCommandRows("zoom"))).toBe(1);
+  });
+
+  // Enter on a fresh list must not run a command while a bookmark or history row matched.
+  it("starts the selection on a bookmark or history row before a command row", () => {
+    const mark = { type: "bookmark", id: "b1", title: "Zoom pricing", url: "https://zoom.us/pricing" } as const;
+    const rows = [...mixedCommandRows("zoom"), { type: "divider", id: "div-bookmarks", title: "Bookmarks", url: "" } as const, mark];
+    expect(rows[firstSelectable(rows)]).toBe(mark);
   });
 });

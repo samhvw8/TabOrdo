@@ -2,6 +2,8 @@
 
 A keyboard-first tab manager for Chrome. Press `Cmd+E` to open a command palette that lets you search, sort, group, deduplicate, and manage your tabs.
 
+Type plain text to search tabs. Commands that match your words show under the tabs, so `zoom` lists your Zoom tabs and then "Zoom in". Start with `>` to search commands only, by what they do (`> clear browsing`). A command that is safe to run at once (zoom, new tab, history) runs on Enter. Any other command fills the input as `/command ` first, so you see what it will hit before a second Enter runs it. Under a plain search, one word must start a command's name (`zoom`, `copy`, `histor`) or be a word that only one or two commands use (`markdown`, `volume`), and Enter still opens a tab, bookmark or history match before it runs a command.
+
 ## Install
 
 [Chrome Web Store](https://chromewebstore.google.com/detail/tabOrdo/kkobnbbfolmicnhnnbmcmdbgilocpnbi)
@@ -60,6 +62,23 @@ Requires Chrome 138 or later.
 | `/aigroup` | Smart grouping with on-device AI (Gemini Nano) |
 | `/sidepanel` | Open TabOrdo in the Side Panel |
 | `/feedback` | Open feedback page |
+| `/newtab` `/newwindow` `/incognito` | Open a new tab, window or incognito window |
+| `/duplicate` | Duplicate the active tab |
+| `/bookmark` | Bookmark the active tab (in Other Bookmarks) |
+| `/zoomin` `/zoomout` `/zoomreset` | Zoom the active tab along Chrome's zoom steps |
+| `/fullscreen` | Toggle full screen for this window |
+| `/print` | Print the active tab (Chrome does not allow this on its own pages) |
+| `/screenshot` | Save a PNG of the visible part of the page |
+| `/copyurl` `/copytitle` `/copymd` | Copy the active tab's URL, its title, or a Markdown link to it |
+| `/copyall [search]` | Copy the URLs of matching tabs, or of every tab in the window |
+| `/back` `/forward` | Go back or forward in the active tab |
+| `/hardreload [search]` | Reload matching tabs, or the active tab, without the cache |
+| `/bookmarkall` | Bookmark every tab in the window into a new dated folder |
+| `/private` | Open the active tab in an incognito window |
+| `/minimize` `/maximize` | Minimize the window, or toggle maximize |
+| `/closewindow` | Close this window and all its tabs |
+| `/sitesettings` | Open Chrome's permissions for the active tab's site |
+| `/history` `/downloads` `/bookmarks` `/settings` `/extensions` `/passwords` `/cleardata` `/shortcuts` `/othertabs` `/flags` `/version` `/about` `/searchengines` `/autofill` `/privacy` | Open that Chrome page |
 
 ## Keyboard Shortcuts
 

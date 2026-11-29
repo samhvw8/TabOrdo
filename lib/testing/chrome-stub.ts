@@ -32,6 +32,7 @@ export interface StubWindow {
   id: number;
   type?: "normal" | "popup" | "app" | "devtools";
   incognito?: boolean;
+  state?: string;
 }
 
 export interface ChromeStub {
@@ -54,6 +55,31 @@ export interface ChromeStub {
   groupUpdates: { id: number; title?: string; color?: string; collapsed?: boolean }[];
   tabUpdates: { id: number; pinned?: boolean; url?: string; highlighted?: boolean; muted?: boolean; active?: boolean }[];
   failCreateUrls: Set<string>;
+  /** Zoom factor per tab id; a tab not in here is at 1. */
+  zoom: Map<number, number>;
+  bookmarksCreated: { parentId?: string; title?: string; url?: string }[];
+  /** Every windows.create, with what it was asked for. */
+  windowsCreated: { tabId?: number; incognito?: boolean; url?: string }[];
+  windowsRemoved: number[];
+  /** URLs bookmarks.create rejects. */
+  failBookmarkUrls: Set<string>;
+  /** When set, tabs.captureVisibleTab rejects with this message (no activeTab grant, quota). */
+  captureError: string | null;
+  /** windows.create rejects. */
+  failWindowCreate: boolean;
+  /** Tabs tabs.reload rejects for. */
+  failReloadIds: Set<number>;
+  /** The `func` of every accepted scripting.executeScript, so a test can run what was injected. */
+  scriptedFuncs: (() => unknown)[];
+  /** tabs.reload calls that asked to bypass the cache. */
+  hardReloadedIds: number[];
+  /** Every tabs.goBack / tabs.goForward that Chrome accepted. */
+  navigations: { id: number; dir: "back" | "forward" }[];
+  /** Tabs with no history in either direction: goBack and goForward reject, as in Chrome. */
+  failNavigateIds: Set<number>;
+  windowUpdates: { id: number; state?: string }[];
+  /** What tabs.captureVisibleTab hands back. */
+  capture: string;
   /** Every storage.get, in order, with the keys it asked for. */
   storageReads: { area: string; keys: string[] }[];
   changeListeners: ((changes: Record<string, unknown>, area: string) => void)[];
@@ -123,6 +149,20 @@ export function installChromeStub(): ChromeStub {
     groupUpdates: [],
     tabUpdates: [],
     failCreateUrls: new Set(),
+    zoom: new Map(),
+    bookmarksCreated: [],
+    windowsCreated: [],
+    windowsRemoved: [],
+    failBookmarkUrls: new Set(),
+    captureError: null,
+    failWindowCreate: false,
+    failReloadIds: new Set(),
+    scriptedFuncs: [],
+    hardReloadedIds: [],
+    navigations: [],
+    failNavigateIds: new Set(),
+    windowUpdates: [],
+    capture: "data:image/png;base64,AAAA",
     storageReads: [],
     changeListeners: [],
     tabUpdatedListeners: [],
@@ -258,6 +298,29 @@ export function installChromeStub(): ChromeStub {
         reflow(stub, targetWindowId, moving, props.index);
         return moving;
       },
+      duplicate: async (id: number) => {
+        const src = stub.openTabs.find((x) => x.id === id);
+        if (!src) throw new Error(`No tab with id: ${id}.`);
+        const copy: StubTab = { ...src, id: nextTabId++, active: false };
+        reflow(stub, src.windowId, [copy], (src.index ?? 0) + 1);
+        return copy;
+      },
+      // The message is Chrome 157's, for both directions.
+      goBack: async (id: number) => {
+        if (stub.failNavigateIds.has(id)) throw new Error("Cannot find a next page in history.");
+        stub.navigations.push({ id, dir: "back" });
+      },
+      goForward: async (id: number) => {
+        if (stub.failNavigateIds.has(id)) throw new Error("Cannot find a next page in history.");
+        stub.navigations.push({ id, dir: "forward" });
+      },
+      getZoom: async (id: number) => stub.zoom.get(id) ?? 1,
+      // Zero resets to the default, as in Chrome.
+      setZoom: async (id: number, factor: number) => { stub.zoom.set(id, factor === 0 ? 1 : factor); },
+      captureVisibleTab: async () => {
+        if (stub.captureError) throw new Error(stub.captureError);
+        return stub.capture;
+      },
       create: async (props: { url?: string; pinned?: boolean; active?: boolean }) => {
         if (props.url && stub.failCreateUrls.has(props.url)) {
           throw new Error(`stub: create failed for ${props.url}`);
@@ -313,8 +376,10 @@ export function installChromeStub(): ChromeStub {
       discard: async (id: number) => {
         stub.discardedIds.push(id);
       },
-      reload: async (id: number) => {
+      reload: async (id: number, opts?: { bypassCache?: boolean }) => {
+        if (stub.failReloadIds.has(id)) throw new Error(`No tab with id: ${id}.`);
         stub.reloadedIds.push(id);
+        if (opts?.bypassCache) stub.hardReloadedIds.push(id);
       },
       ungroup: async (ids: number | number[]) => {
         const arr = Array.isArray(ids) ? ids : [ids];
@@ -340,12 +405,24 @@ export function installChromeStub(): ChromeStub {
       },
     },
     scripting: {
-      executeScript: async (opts: { target: { tabId: number } }) => {
+      executeScript: async (opts: { target: { tabId: number }; func?: () => unknown }) => {
         if (stub.failScriptingIds.has(opts.target.tabId)) {
           throw new Error("stub: cannot access contents of the page");
         }
         stub.scriptedIds.push(opts.target.tabId);
+        if (opts.func) stub.scriptedFuncs.push(opts.func);
         return [];
+      },
+    },
+    bookmarks: {
+      create: async (props: { parentId?: string; title?: string; url?: string }) => {
+        if (props.url && stub.failBookmarkUrls.has(props.url)) throw new Error("Invalid URL.");
+        stub.bookmarksCreated.push(props);
+        return { id: String(stub.bookmarksCreated.length), ...props };
+      },
+      // Ids are 1-based positions in bookmarksCreated; removing one drops its record.
+      remove: async (id: string) => {
+        stub.bookmarksCreated.splice(Number(id) - 1, 1);
       },
     },
     tabGroups: {
@@ -378,7 +455,14 @@ export function installChromeStub(): ChromeStub {
         stub.windows.filter((w) => !q.windowTypes || q.windowTypes.includes(w.type ?? "normal")),
       // Detaching a tab into a fresh window drops its group, exactly like a cross-window
       // move — which is why the new-window movers need their own capture step.
-      create: async (props: { tabId?: number } = {}) => {
+      get: async (id: number) => {
+        const w = stub.windows.find((x) => x.id === id);
+        if (!w) throw new Error(`No window with id: ${id}.`);
+        return w;
+      },
+      create: async (props: { tabId?: number; incognito?: boolean; url?: string } = {}) => {
+        if (stub.failWindowCreate) throw new Error("Incognito mode is disabled.");
+        stub.windowsCreated.push(props);
         const id = nextWindowId++;
         stub.windows.push({ id });
         if (props.tabId !== undefined) {
@@ -391,7 +475,19 @@ export function installChromeStub(): ChromeStub {
         }
         return { id };
       },
-      update: async (id: number, props: unknown) => ({ id, ...(props as object) }),
+      // Closing a window closes its tabs.
+      remove: async (id: number) => {
+        if (!stub.windows.some((w) => w.id === id)) throw new Error(`No window with id: ${id}.`);
+        stub.windowsRemoved.push(id);
+        stub.windows = stub.windows.filter((w) => w.id !== id);
+        stub.openTabs = stub.openTabs.filter((t) => t.windowId !== id);
+      },
+      update: async (id: number, props: { state?: string }) => {
+        stub.windowUpdates.push({ id, ...props });
+        const w = stub.windows.find((x) => x.id === id);
+        if (w && props.state) w.state = props.state;
+        return { id, ...props };
+      },
     },
   } as unknown as typeof chrome;
 

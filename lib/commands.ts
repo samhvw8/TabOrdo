@@ -10,6 +10,8 @@ export interface CommandDefinition {
   group?: ActionGroup;
   /** Kept working, but left out of the browse list — aliases that duplicate another command. */
   hidden?: boolean;
+  /** Actions only: marked safe to run at once, so a result row runs it instead of filling the input. */
+  instant?: boolean;
 }
 
 export const CATEGORY_STYLES: Record<CommandCategory, { label: string; color: string; bg: string }> = {
@@ -46,7 +48,7 @@ export const SEARCH_COMMANDS: CommandDefinition[] = labelled([
 // cycle, and search.ts reads TRIAGE_COMMANDS while it loads.
 
 /** Browse clusters, in the order both browse surfaces render them. */
-export const ACTION_GROUP_ORDER = ["Organize", "Windows", "Order", "Close", "Memory", "Session", "Audio", "Other"] as const;
+export const ACTION_GROUP_ORDER = ["Organize", "Windows", "Order", "Close", "Memory", "Session", "Audio", "Browser", "Other"] as const;
 export type ActionGroup = (typeof ACTION_GROUP_ORDER)[number];
 
 export interface TileDef {
@@ -85,6 +87,12 @@ interface CommandRow {
   group: ActionGroup;
   color: string;
   hidden?: true;
+  /**
+   * Takes no argument and is safe to run at once. Picking its row in the mixed list or the
+   * ">" list runs it. A row without this fills the input with "/id " instead, so a command
+   * that acts on matching tabs still shows what it will hit before Enter runs it.
+   */
+  instant?: true;
   tile?: TileDef;
   alt?: AltDef;
 }
@@ -139,7 +147,7 @@ export const ACTIONS = [
     tile: { label: "Branch Up", icon: ICON('<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/>'), tooltip: "Group the parent tab's branch: parent, siblings, and everything they opened." },
     // Branch's own tooltip advertises the alt-click back up, which is the one thing this face is not.
     alt: { to: "branch", tooltip: "Group this tab and every tab opened from it." } },
-  { id: "parent", description: "Switch to the tab that opened this one", group: "Organize", color: "text-accent-orange" },
+  { id: "parent", description: "Switch to the tab that opened this one", group: "Organize", color: "text-accent-orange", instant: true },
   { id: "merge", description: "Pull every tab from other windows into this one", group: "Windows", color: "text-accent-orange",
     tile: { icon: ICON('<path d="m8 6 4-4 4 4"/><path d="M12 2v10.3a4 4 0 0 1-1.172 2.872L4 22"/><path d="m20 22-5-5"/>'), tooltip: "Move all tabs from other windows here.", confirm: true } },
   { id: "mergeall", description: "Pull every tab, pinned too, from this profile's other windows into this one", group: "Windows", color: "text-accent-orange" },
@@ -186,7 +194,7 @@ export const ACTIONS = [
   { id: "load", description: "Load tabs from text file", group: "Session", color: "text-accent-yellow",
     tile: { icon: ICON('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>'), tooltip: "Import tabs from text." },
     alt: { to: "save" } },
-  { id: "feedback", description: "Submit feedback or bugs", group: "Other", color: "text-accent-purple" },
+  { id: "feedback", description: "Submit feedback or bugs", group: "Other", color: "text-accent-purple", instant: true },
   { id: "discard", description: "Unload tabs from memory (reload on return)", group: "Memory", color: "text-accent-pink" },
   { id: "reload", description: "Reload matching tabs", group: "Memory", color: "text-accent-green" },
   { id: "vol", description: "Set volume (0-100) for matching tabs", group: "Audio", color: "text-accent-purple" },
@@ -194,7 +202,7 @@ export const ACTIONS = [
     tile: { icon: ICON('<path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"/><line x1="8" x2="8" y1="2" y2="5"/><line x1="2" x2="5" y1="8" y2="8"/><line x1="16" x2="16" y1="19" y2="22"/><line x1="19" x2="22" y1="16" y2="16"/>'), tooltip: "Remove all tab groups.", own: true } },
   { id: "regroup", group: "Organize",
     tile: { icon: ICON('<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/>'), tooltip: "Ungroup all, then regroup from scratch.", own: true } },
-  { id: "collapse", description: "Collapse all tab groups", group: "Organize", color: "text-accent-purple",
+  { id: "collapse", description: "Collapse all tab groups", group: "Organize", color: "text-accent-purple", instant: true,
     tile: { icon: ICON('<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>') } },
   { id: "move", description: "Move tab to position (^ $ or number)", group: "Order", color: "text-accent-cyan" },
   { id: "movegroup", description: "Move group to position (^ $ or number)", group: "Order", color: "text-accent-cyan" },
@@ -219,13 +227,56 @@ export const ACTIONS = [
   // The tile opens the palette on /recent so the list has somewhere to show (App.svelte).
   { id: "recent", description: "Show recently closed tabs", group: "Session", color: "text-accent-blue",
     tile: { icon: ICON('<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>') } },
-  { id: "restore", description: "Restore last closed tab(s)", group: "Session", color: "text-accent-blue",
+  { id: "restore", description: "Restore last closed tab(s)", group: "Session", color: "text-accent-blue", instant: true,
     tile: { icon: ICON('<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>'), tooltip: "Reopen the last closed tab or window." } },
   // No handler: App.svelte hands it to the background before taking the bulk lock.
   { id: "aigroup", description: "AI-powered smart grouping (on-device)", group: "Organize", color: "text-accent-cyan",
     tile: { label: "AI Group", icon: ICON('<path d="M12 2a4 4 0 0 0-4 4v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2h-2V6a4 4 0 0 0-4-4z"/><circle cx="12" cy="15" r="2"/><path d="M12 13v-2"/>'), tooltip: "Smart group tabs with on-device AI." } },
-  { id: "sidepanel", description: "Open TabOrdo in Side Panel", group: "Other", color: "text-accent-blue",
+  { id: "sidepanel", description: "Open TabOrdo in Side Panel", group: "Other", color: "text-accent-blue", instant: true,
+   
     tile: { label: "Side Panel", icon: ICON('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>') } },
+  // Chrome's own menu items, as far as an extension can reach them: each is an extension API
+  // call or a chrome:// page. None takes an argument, so all of them run straight from a result row.
+  { id: "newtab", description: "Open a new tab", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "newwindow", description: "Open a new window", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "incognito", description: "Open a new incognito window", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "duplicate", description: "Duplicate the active tab", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "bookmark", description: "Bookmark the active tab", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "zoomin", description: "Zoom in on the active tab", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "zoomout", description: "Zoom out on the active tab", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "zoomreset", description: "Reset zoom on the active tab", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "fullscreen", description: "Toggle full screen for this window", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "print", description: "Print the active tab", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "screenshot", description: "Save a screenshot of the visible page", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "copyurl", description: "Copy the active tab's URL", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "history", description: "Open Chrome history", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "downloads", description: "Open Chrome downloads", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "bookmarks", description: "Open the Chrome bookmark manager", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "settings", description: "Open Chrome settings", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "extensions", description: "Open Chrome extensions", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "passwords", description: "Open the Chrome password manager", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "cleardata", description: "Open the clear browsing data dialog in Chrome", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "back", description: "Go back in the active tab", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "forward", description: "Go forward in the active tab", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "hardreload", description: "Reload the active tab or matching tabs without the cache", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "copytitle", description: "Copy the active tab's title", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "copymd", description: "Copy the active tab as a Markdown link", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "copyall", description: "Copy the URLs of all tabs in this window, or of matching tabs", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "bookmarkall", description: "Bookmark all tabs in this window into a new folder", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "private", description: "Open the active tab in an incognito window", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "minimize", description: "Minimize this window", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "maximize", description: "Maximize this window, or restore its size", group: "Browser", color: "text-accent-blue", instant: true },
+  // Not instant: it closes every tab in the window, so a pick fills the input and Enter confirms.
+  { id: "closewindow", description: "Close this window and all its tabs", group: "Browser", color: "text-accent-blue" },
+  { id: "sitesettings", description: "Open Chrome's permissions for the active tab's site", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "shortcuts", description: "Open Chrome extension keyboard shortcuts", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "othertabs", description: "Open tabs from your other devices", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "flags", description: "Open Chrome flags (experiments)", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "version", description: "Open the Chrome version page", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "about", description: "Open About Chrome to check for updates", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "searchengines", description: "Open Chrome search engine settings", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "autofill", description: "Open Chrome autofill and passwords settings", group: "Browser", color: "text-accent-blue", instant: true },
+  { id: "privacy", description: "Open Chrome privacy and security settings", group: "Browser", color: "text-accent-blue", instant: true },
   // Kept working for anyone who learned it, but off the browse list: presenting it as a separate
   // capability implied a freeze TabOrdo never did. With matches it discards them like /discard;
   // bare, it unloads every inactive tab, which is what its tile is for.
@@ -261,6 +312,7 @@ export const ACTION_COMMANDS: CommandDefinition[] = labelled(ACTIONS.flatMap((ro
     color: cmd.color,
     group: cmd.group,
     hidden: "aliasOf" in row || cmd.hidden,
+    instant: !("aliasOf" in row) && cmd.instant,
   }];
 }));
 
@@ -333,4 +385,80 @@ export function matchCommands(input: string): CommandDefinition[] {
   if (!typed) return ALL_COMMANDS.filter((c) => !c.hidden);
 
   return fuzzyFilterCommands(ALL_COMMANDS, typed);
+}
+
+/** Commands a result row runs at once; every other row fills the input with "/id ". */
+export const INSTANT_COMMANDS: ReadonlySet<string> = new Set(
+  ACTION_COMMANDS.filter((c) => c.instant).map((c) => c.prefix)
+);
+
+/** Text after a leading ">", the explicit command mode. Null when the input is not in it. */
+export function commandModeQuery(input: string): string | null {
+  return input.startsWith(">") ? input.slice(1).trim() : null;
+}
+
+const PALETTE_COMMANDS = ACTION_COMMANDS.filter((c) => !c.hidden);
+/** Strict mode: one description word of this length or more counts when at most this many commands have it. */
+const RARE_WORD_MIN = 5;
+const RARE_WORD_MAX_COMMANDS = 2;
+/** Letters and digits of any script are word characters: "đóng" must stay one word, not become "ng". */
+const WORD_BREAK = /[^\p{L}\p{N}]+/u;
+const COMMAND_WORDS = new Map(
+  PALETTE_COMMANDS.map((c) => [c, `${c.prefix} ${c.description}`.toLowerCase().split(WORD_BREAK).filter(Boolean)])
+);
+
+/**
+ * Find actions by what they do, not by their id: every typed word must start a word of the id
+ * or the description ("dup" finds /duplicate and /dedup's "duplicate tabs"). Commands whose id
+ * starts with the first typed word come first, the rest keep table order.
+ *
+ * `strict` is for the mixed list under a plain query, where a loose match would put noise
+ * under the tabs. One typed word must start an id there: matched against descriptions, "tab",
+ * "open" and "chrome" each listed four unrelated commands under every tab search. Two words or
+ * more, each of 3 letters or more, may match the description. It returns nothing for an empty query. The
+ * ">" list goes on to substring matches, then to a typed word whose letters appear in order in
+ * one word ("fullscrn"), and lists everything when empty.
+ */
+export function searchCommands(
+  q: string,
+  { strict = false, limit = Infinity }: { strict?: boolean; limit?: number } = {}
+): CommandDefinition[] {
+  // Split like the descriptions are: "full-screen" and "tab's" must line up with their words.
+  const tokens = q.toLowerCase().split(WORD_BREAK).filter(Boolean);
+  if (tokens.length === 0) return strict ? [] : PALETTE_COMMANDS.slice(0, limit);
+  // "zoom in", "hard reload": the id typed as words.
+  const joined = tokens.join("");
+  // Strict needs 3 letters, counted after the split ("c++" is one letter), and whole words of 3
+  // or more for a description match: "a b", "to do" and "open a" each listed commands.
+  if (strict && joined.length < 3) return [];
+  const wordy = tokens.length >= 2 && tokens.every((t) => t.length >= 3);
+
+  const byId: CommandDefinition[] = [];
+  const byWord: CommandDefinition[] = [];
+  const bySubstring: CommandDefinition[] = [];
+  const byChars: CommandDefinition[] = [];
+  /** Strict, one word: commands whose description has it. Kept only when the word is rare. */
+  const byRareWord: CommandDefinition[] = [];
+  for (const cmd of PALETTE_COMMANDS) {
+    const words = COMMAND_WORDS.get(cmd)!;
+    const idHit = cmd.prefix.startsWith(joined);
+    const wordHit = tokens.every((t) => words.some((w) => w.startsWith(t)));
+    if (strict) {
+      if (idHit) byId.push(cmd);
+      else if (wordHit && wordy) byWord.push(cmd);
+      else if (wordHit && tokens.length === 1 && joined.length >= RARE_WORD_MIN) byRareWord.push(cmd);
+    } else if (idHit || wordHit) {
+      (idHit || cmd.prefix.startsWith(tokens[0]) ? byId : byWord).push(cmd);
+    } else {
+      const text = words.join(" ");
+      if (tokens.every((t) => text.includes(t))) bySubstring.push(cmd);
+      // Per word, and anchored on the first letter: matched against the whole description,
+      // "close dup" found /lock by picking letters out of its long sentence.
+      else if (tokens.every((t) => t.length >= 3 && words.some((w) => w[0] === t[0] && fuzzyMatch(w, t)))) byChars.push(cmd);
+    }
+  }
+  // "markdown" names one command; "active" names twenty and says nothing.
+  if (byRareWord.length <= RARE_WORD_MAX_COMMANDS) byWord.push(...byRareWord);
+  const literal = [...byId, ...byWord, ...bySubstring];
+  return (literal.length > 0 ? literal : byChars).slice(0, limit);
 }

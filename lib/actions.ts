@@ -67,6 +67,67 @@ export function mergeStatus(r: MoveGroupsResult): string {
   return r.groupsFailed > 0 ? `${base} — ${r.groupsFailed} group(s) could not be rebuilt` : base;
 }
 
+/** Chrome's own zoom stops, so /zoomin lands where Ctrl+Plus would. */
+const ZOOM_STEPS = [0.25, 1 / 3, 0.5, 2 / 3, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
+const percent = (factor: number) => `${Math.round(factor * 100)}%`;
+
+/** `acted` stays false: no tab changed, and the query stays so Enter steps the zoom again. */
+async function stepZoom(dir: 1 | -1): Promise<ActionResult> {
+  const tab = await activeTab();
+  if (!tab?.id) return NOTHING;
+  const current = await chrome.tabs.getZoom(tab.id);
+  const next = dir > 0
+    ? ZOOM_STEPS.find((z) => z > current + 0.001)
+    : [...ZOOM_STEPS].reverse().find((z) => z < current - 0.001);
+  if (next === undefined) return { message: `Zoom is already at ${percent(current)}`, acted: false };
+  await chrome.tabs.setZoom(tab.id, next);
+  return { message: `Zoom ${percent(next)}`, acted: false };
+}
+
+/** Open one of Chrome's own pages and leave, the way picking a result does. */
+async function openPage(url: string): Promise<ActionResult> {
+  await chrome.tabs.create({ url });
+  return { acted: false, closePopup: true };
+}
+
+/** `acted` stays false so the query stays and Enter steps through history again. */
+async function navigate(dir: "back" | "forward"): Promise<ActionResult> {
+  const tab = await activeTab();
+  if (!tab?.id) return NOTHING;
+  try {
+    await (dir === "back" ? chrome.tabs.goBack(tab.id) : chrome.tabs.goForward(tab.id));
+  } catch (e) {
+    // Chrome rejects with "Cannot find a next page in history." at either end. Any other
+    // failure (the tab went away, the strip is busy) is not that, and must say what it is.
+    if (!(e instanceof Error) || !/history/i.test(e.message)) throw e;
+    return { message: `No page to go ${dir} to`, acted: false };
+  }
+  return { message: dir === "back" ? "Went back" : "Went forward", acted: false };
+}
+
+async function copyText(text: string, message: string): Promise<ActionResult> {
+  await navigator.clipboard.writeText(text);
+  return { message, acted: false };
+}
+
+/** Brackets in the title and parentheses in the URL would end the link early. */
+export function markdownLink(title: string, url: string): string {
+  const label = (title || url).replace(/[\\[\]]/g, "\\$&");
+  return `[${label}](${url.replace(/\(/g, "%28").replace(/\)/g, "%29")})`;
+}
+
+/**
+ * Why Chrome refused to script or capture a page. With no host permissions, both need the
+ * activeTab grant, which Chrome gives the tab the extension was invoked on and takes back when
+ * it navigates. The side panel outlives its grant: after a tab switch a web page is refused,
+ * and the icon click grants it again. Chrome's own pages are refused always.
+ */
+function pageRefusal(tab: chrome.tabs.Tab | undefined, what: "print" | "capture"): string {
+  return /^https?:/.test(tab?.url ?? "")
+    ? `Click the TabOrdo icon on this tab first, then ${what} again`
+    : `Chrome does not let extensions ${what} this page`;
+}
+
 async function activeTab(): Promise<chrome.tabs.Tab | undefined> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   return tab;
@@ -477,6 +538,205 @@ export const ACTION_HANDLERS: Record<HandledCommand, ActionHandler> = {
     await restoreSession(sid);
     return { message: "Restored last closed", acted: true };
   },
+
+  newtab: async () => {
+    await chrome.tabs.create({});
+    return { acted: false, closePopup: true };
+  },
+
+  newwindow: async () => {
+    await chrome.windows.create({});
+    return { acted: false, closePopup: true };
+  },
+
+  incognito: async () => {
+    await chrome.windows.create({ incognito: true });
+    return { acted: false, closePopup: true };
+  },
+
+  duplicate: async () => {
+    const tab = await activeTab();
+    if (!tab?.id) return NOTHING;
+    await chrome.tabs.duplicate(tab.id);
+    return { message: "Duplicated tab", acted: true };
+  },
+
+  bookmark: async () => {
+    const tab = await activeTab();
+    if (!tab?.url) return { message: "No page to bookmark", acted: false };
+    await chrome.bookmarks.create({ title: tab.title || tab.url, url: tab.url });
+    // acted, so the query clears: a second Enter must not bookmark the tab again.
+    return { message: "Bookmarked in Other Bookmarks", acted: true };
+  },
+
+  zoomin: () => stepZoom(1),
+  zoomout: () => stepZoom(-1),
+
+  zoomreset: async () => {
+    const tab = await activeTab();
+    if (!tab?.id) return NOTHING;
+    // Zero is Chrome's "the tab's default zoom".
+    await chrome.tabs.setZoom(tab.id, 0);
+    return { message: "Zoom reset", acted: false };
+  },
+
+  fullscreen: async (ctx) => {
+    const win = await chrome.windows.get(ctx.currentWindowId);
+    const leaving = win.state === "fullscreen";
+    await chrome.windows.update(ctx.currentWindowId, { state: leaving ? "normal" : "fullscreen" });
+    return { message: leaving ? "Left full screen" : "Full screen", acted: false };
+  },
+
+  print: async () => {
+    const tab = await activeTab();
+    if (!tab?.id) return NOTHING;
+    try {
+      // window.print() blocks its script until the dialog closes. Deferred, so executeScript
+      // settles at once and this handler does not hold the bulk lock while the dialog is open.
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => { setTimeout(() => window.print(), 0); } });
+    } catch {
+      return { message: pageRefusal(tab, "print"), acted: false };
+    }
+    return { acted: false, closePopup: true };
+  },
+
+  screenshot: async (ctx) => {
+    let dataUrl: string;
+    try {
+      dataUrl = await chrome.tabs.captureVisibleTab(ctx.currentWindowId, { format: "png" });
+    } catch (e) {
+      // Chrome allows two captures a second; that is not a refusal of the page.
+      if (e instanceof Error && e.message.includes("MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND")) {
+        return { message: "Too fast: wait a second, then capture again", acted: false };
+      }
+      return { message: pageRefusal(await activeTab(), "capture"), acted: false };
+    }
+    const a = document.createElement("a");
+    a.href = dataUrl;
+    a.download = `screenshot-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}.png`;
+    a.click();
+    return { message: "Saved screenshot", acted: false };
+  },
+
+  copyurl: async () => {
+    const tab = await activeTab();
+    if (!tab?.url) return { message: "No URL to copy", acted: false };
+    await navigator.clipboard.writeText(tab.url);
+    return { message: "Copied URL", acted: false };
+  },
+
+  history: () => openPage("chrome://history"),
+  downloads: () => openPage("chrome://downloads"),
+  bookmarks: () => openPage("chrome://bookmarks"),
+  settings: () => openPage("chrome://settings"),
+  extensions: () => openPage("chrome://extensions"),
+  passwords: () => openPage("chrome://password-manager/passwords"),
+  cleardata: () => openPage("chrome://settings/clearBrowserData"),
+
+  back: () => navigate("back"),
+  forward: () => navigate("forward"),
+
+  hardreload: async (ctx) => {
+    let ids = ctx.tabIds;
+    // A query that matched nothing must not fall through to the active tab.
+    if (ids.length === 0 && !ctx.query) {
+      const tab = await activeTab();
+      ids = tab?.id ? [tab.id] : [];
+    }
+    if (ids.length === 0) return NOTHING;
+    const done = await Promise.allSettled(ids.map((id) => chrome.tabs.reload(id, { bypassCache: true })));
+    const ok = done.filter((r) => r.status === "fulfilled").length;
+    if (ok === 0) return { message: "Chrome could not reload those tabs", acted: false };
+    return { message: `Reloaded ${ok} tab(s) without the cache`, acted: true };
+  },
+
+  copytitle: async () => {
+    const tab = await activeTab();
+    if (!tab?.title) return { message: "No title to copy", acted: false };
+    return copyText(tab.title, "Copied title");
+  },
+
+  copymd: async () => {
+    const tab = await activeTab();
+    if (!tab?.url) return { message: "No URL to copy", acted: false };
+    return copyText(markdownLink(tab.title ?? "", tab.url), "Copied Markdown link");
+  },
+
+  copyall: async (ctx) => {
+    const tabs: { url?: string }[] = ctx.tabIds.length > 0
+      ? ctx.matchingTabs
+      : ctx.query ? [] : await chrome.tabs.query({ windowId: ctx.currentWindowId });
+    const urls = tabs.map((t) => t.url).filter((u): u is string => !!u);
+    if (urls.length === 0) return { message: "No URLs to copy", acted: false };
+    return copyText(urls.join("\n"), `Copied ${urls.length} URL(s)`);
+  },
+
+  bookmarkall: async (ctx) => {
+    const tabs = (await chrome.tabs.query({ windowId: ctx.currentWindowId })).filter((t) => t.url);
+    if (tabs.length === 0) return { message: "No tabs to bookmark", acted: false };
+    const d = new Date();
+    const title = `Tabs ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const folder = await chrome.bookmarks.create({ title });
+    // One at a time: the folder keeps the tab strip's order. A URL Chrome refuses is skipped and
+    // counted, so one bad tab does not leave the rest out.
+    let saved = 0;
+    for (const t of tabs) {
+      try {
+        await chrome.bookmarks.create({ parentId: folder.id, title: t.title || t.url, url: t.url });
+        saved++;
+      } catch { /* counted below */ }
+    }
+    if (saved === 0) {
+      await chrome.bookmarks.remove(folder.id);
+      return { message: "Chrome could not bookmark these tabs", acted: false };
+    }
+    const count = saved === tabs.length ? `${saved}` : `${saved} of ${tabs.length}`;
+    // acted, so the query clears: a second Enter must not make a second folder.
+    return { message: `Bookmarked ${count} tab(s) in "${title}"`, acted: true };
+  },
+
+  private: async () => {
+    const tab = await activeTab();
+    if (!tab?.url) return { message: "No page to open", acted: false };
+    try {
+      await chrome.windows.create({ url: tab.url, incognito: true });
+    } catch {
+      return { message: "Chrome cannot open this page in incognito", acted: false };
+    }
+    return { acted: false, closePopup: true };
+  },
+
+  minimize: async (ctx) => {
+    await chrome.windows.update(ctx.currentWindowId, { state: "minimized" });
+    return { acted: false, closePopup: true };
+  },
+
+  maximize: async (ctx) => {
+    const win = await chrome.windows.get(ctx.currentWindowId);
+    const leaving = win.state === "maximized";
+    await chrome.windows.update(ctx.currentWindowId, { state: leaving ? "normal" : "maximized" });
+    return { message: leaving ? "Restored window size" : "Maximized", acted: false };
+  },
+
+  closewindow: async (ctx) => {
+    await chrome.windows.remove(ctx.currentWindowId);
+    return { acted: false, closePopup: true };
+  },
+
+  sitesettings: async () => {
+    const tab = await activeTab();
+    if (!tab?.url || !/^https?:/.test(tab.url)) return { message: "No site settings for this page", acted: false };
+    return openPage(`chrome://settings/content/siteDetails?site=${encodeURIComponent(new URL(tab.url).origin)}`);
+  },
+
+  shortcuts: () => openPage("chrome://extensions/shortcuts"),
+  othertabs: () => openPage("chrome://history/syncedTabs"),
+  flags: () => openPage("chrome://flags"),
+  version: () => openPage("chrome://version"),
+  about: () => openPage("chrome://settings/help"),
+  searchengines: () => openPage("chrome://settings/searchEngines"),
+  autofill: () => openPage("chrome://settings/autofill"),
+  privacy: () => openPage("chrome://settings/privacy"),
 
   freeze: async (ctx) => {
     if (ctx.tabIds.length > 0) {

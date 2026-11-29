@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { installChromeStub, type ChromeStub } from "./testing/chrome-stub.ts";
 import { hasUndo, peekUndoEntry, executeUndo } from "./undo.ts";
 import { getArchive } from "./archive.ts";
-import { runAction, runTile, ACTION_HANDLERS, mergeStatus, sortGroup, extractGroup, type ActionContext } from "./actions.ts";
+import { runAction, runTile, ACTION_HANDLERS, mergeStatus, markdownLink, sortGroup, extractGroup, type ActionContext } from "./actions.ts";
 import type { SearchResult } from "./search.ts";
 
 // The palette's action behaviour used to live in a switch inside App.svelte and was reachable
@@ -875,5 +875,242 @@ describe("/parent", () => {
     expect(r.closePopup).toBeUndefined();
     expect(r.message).toMatch(/No parent tab/);
     expect(stub.tabUpdates).toEqual([]);
+  });
+});
+
+describe("browser commands", () => {
+  beforeEach(seedTabs);
+
+  it("opens a new tab, a new window and an incognito window, then leaves", async () => {
+    expect(await runAction("newtab", ctx())).toEqual({ acted: false, closePopup: true });
+    expect(stub.created).toEqual([{}]);
+    expect(await runAction("newwindow", ctx())).toEqual({ acted: false, closePopup: true });
+    expect(await runAction("incognito", ctx())).toEqual({ acted: false, closePopup: true });
+    expect(stub.windowsCreated).toEqual([{}, { incognito: true }]);
+  });
+
+  it("duplicates the active tab next to it", async () => {
+    expect(await runAction("duplicate", ctx())).toEqual({ message: "Duplicated tab", acted: true });
+    expect(stub.openTabs.map((t) => t.url)).toEqual(["https://a.com", "https://a.com", "https://b.com", "https://c.com"]);
+  });
+
+  it("bookmarks the active tab", async () => {
+    // acted, so the query clears: a second Enter must not bookmark the tab again.
+    expect(await runAction("bookmark", ctx())).toEqual({ message: "Bookmarked in Other Bookmarks", acted: true });
+    expect(stub.bookmarksCreated).toEqual([{ title: "A", url: "https://a.com" }]);
+  });
+
+  it("steps zoom along Chrome's stops and stops at the ends", async () => {
+    expect((await runAction("zoomin", ctx()))!.message).toBe("Zoom 110%");
+    expect((await runAction("zoomin", ctx()))!.message).toBe("Zoom 125%");
+    expect((await runAction("zoomout", ctx()))!.message).toBe("Zoom 110%");
+    expect(stub.zoom.get(1)).toBeCloseTo(1.1);
+    expect(await runAction("zoomreset", ctx())).toEqual({ message: "Zoom reset", acted: false });
+    expect(stub.zoom.get(1)).toBe(1);
+
+    stub.zoom.set(1, 5);
+    expect(await runAction("zoomin", ctx())).toEqual({ message: "Zoom is already at 500%", acted: false });
+    stub.zoom.set(1, 0.25);
+    expect(await runAction("zoomout", ctx())).toEqual({ message: "Zoom is already at 25%", acted: false });
+    // A zoom the user set by hand between two stops moves to the next stop, not past it.
+    stub.zoom.set(1, 0.95);
+    expect((await runAction("zoomin", ctx()))!.message).toBe("Zoom 100%");
+  });
+
+  it("toggles full screen for the current window", async () => {
+    expect((await runAction("fullscreen", ctx()))!.message).toBe("Full screen");
+    expect((await runAction("fullscreen", ctx()))!.message).toBe("Left full screen");
+    expect(stub.windowUpdates).toEqual([{ id: 1, state: "fullscreen" }, { id: 1, state: "normal" }]);
+  });
+
+  it("prints the active tab, and says so when Chrome refuses the page", async () => {
+    expect(await runAction("print", ctx())).toEqual({ acted: false, closePopup: true });
+    expect(stub.scriptedIds).toEqual([1]);
+    // A web page Chrome refuses means the activeTab grant is missing (side panel, after a tab
+    // switch): the icon click gives it back. Chrome's own pages never allow it.
+    stub.failScriptingIds.add(1);
+    expect(await runAction("print", ctx())).toEqual({ message: "Click the TabOrdo icon on this tab first, then print again", acted: false });
+    stub.openTabs[0].url = "chrome://settings";
+    expect(await runAction("print", ctx())).toEqual({ message: "Chrome does not let extensions print this page", acted: false });
+  });
+
+  // window.print() blocks its script until the dialog closes, and executeScript with it.
+  it("injects a print call that runs after the script has returned", async () => {
+    await runAction("print", ctx());
+    const print = vi.fn();
+    vi.stubGlobal("window", { print });
+    vi.useFakeTimers();
+    try {
+      stub.scriptedFuncs[0]();
+      expect(print).not.toHaveBeenCalled();
+      vi.runAllTimers();
+      expect(print).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reports only the reloads Chrome did, and a failure when it did none", async () => {
+    stub.failReloadIds.add(2);
+    expect(await runAction("hardreload", ctx({ query: "b", tabIds: [2, 3] }))).toEqual({ message: "Reloaded 1 tab(s) without the cache", acted: true });
+    stub.failReloadIds.add(3);
+    expect(await runAction("hardreload", ctx({ query: "b", tabIds: [2, 3] }))).toEqual({ message: "Chrome could not reload those tabs", acted: false });
+  });
+
+  it("does not call another failure the end of the history", async () => {
+    (chrome.tabs as unknown as { goBack: () => Promise<void> }).goBack = async () => { throw new Error("No tab with id: 1."); };
+    await expect(runAction("back", ctx())).rejects.toThrow("No tab with id: 1.");
+  });
+
+  it("says so when Chrome cannot open the page in incognito", async () => {
+    stub.failWindowCreate = true;
+    expect(await runAction("private", ctx())).toEqual({ message: "Chrome cannot open this page in incognito", acted: false });
+  });
+
+  it("copies the active tab's URL", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      expect(await runAction("copyurl", ctx())).toEqual({ message: "Copied URL", acted: false });
+      expect(writeText).toHaveBeenCalledWith("https://a.com");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("downloads a screenshot of the visible page as a PNG", async () => {
+    const a = { href: "", download: "", click: vi.fn() };
+    vi.stubGlobal("document", { createElement: () => a });
+    try {
+      expect(await runAction("screenshot", ctx())).toEqual({ message: "Saved screenshot", acted: false });
+      expect(a.href).toBe(stub.capture);
+      expect(a.download).toMatch(/^screenshot-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}\.png$/);
+      expect(a.click).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("goes back and forward, and says so at either end of the history", async () => {
+    expect(await runAction("back", ctx())).toEqual({ message: "Went back", acted: false });
+    expect(await runAction("forward", ctx())).toEqual({ message: "Went forward", acted: false });
+    expect(stub.navigations).toEqual([{ id: 1, dir: "back" }, { id: 1, dir: "forward" }]);
+    stub.failNavigateIds.add(1);
+    expect(await runAction("back", ctx())).toEqual({ message: "No page to go back to", acted: false });
+    expect(await runAction("forward", ctx())).toEqual({ message: "No page to go forward to", acted: false });
+  });
+
+  it("hard-reloads the matches, or the active tab when nothing was typed", async () => {
+    expect((await runAction("hardreload", ctx()))!.message).toBe("Reloaded 1 tab(s) without the cache");
+    expect(stub.hardReloadedIds).toEqual([1]);
+    expect((await runAction("hardreload", ctx({ query: "b", tabIds: [2, 3] })))!.message).toBe("Reloaded 2 tab(s) without the cache");
+    expect(stub.hardReloadedIds).toEqual([1, 2, 3]);
+    // A query with no match is not a request to reload the active tab.
+    expect(await runAction("hardreload", ctx({ query: "zzz" }))).toEqual({ acted: false });
+    expect(stub.hardReloadedIds).toEqual([1, 2, 3]);
+  });
+
+  it("copies the title, a Markdown link, and the URLs of the window or of the matches", async () => {
+    const writeText = vi.fn(async (_: string) => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      expect(await runAction("copytitle", ctx())).toEqual({ message: "Copied title", acted: false });
+      expect(writeText).toHaveBeenLastCalledWith("A");
+      expect(await runAction("copymd", ctx())).toEqual({ message: "Copied Markdown link", acted: false });
+      expect(writeText).toHaveBeenLastCalledWith("[A](https://a.com)");
+      expect(await runAction("copyall", ctx())).toEqual({ message: "Copied 3 URL(s)", acted: false });
+      expect(writeText).toHaveBeenLastCalledWith("https://a.com\nhttps://b.com\nhttps://c.com");
+      const matchingTabs = [asResult({ id: 2, url: "https://b.com" })];
+      expect(await runAction("copyall", ctx({ query: "b", matchingTabs }))).toEqual({ message: "Copied 1 URL(s)", acted: false });
+      expect(writeText).toHaveBeenLastCalledWith("https://b.com");
+      writeText.mockClear();
+      expect(await runAction("copyall", ctx({ query: "zzz" }))).toEqual({ message: "No URLs to copy", acted: false });
+      expect(writeText).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("escapes what would end a Markdown link early", () => {
+    expect(markdownLink("a [b] c", "https://x.com/y_(z)")).toBe("[a \\[b\\] c](https://x.com/y_%28z%29)");
+    expect(markdownLink("", "https://x.com")).toBe("[https://x.com](https://x.com)");
+  });
+
+  it("bookmarks every tab in the window into one dated folder, in strip order", async () => {
+    const res = await runAction("bookmarkall", ctx());
+    expect(res!.message).toMatch(/^Bookmarked 3 tab\(s\) in "Tabs \d{4}-\d{2}-\d{2}"$/);
+    const [folder, ...marks] = stub.bookmarksCreated;
+    expect(folder.url).toBeUndefined();
+    expect(marks).toEqual([
+      { parentId: "1", title: "A", url: "https://a.com" },
+      { parentId: "1", title: "B", url: "https://b.com" },
+      { parentId: "1", title: "C", url: "https://c.com" },
+    ]);
+  });
+
+  it("counts only the bookmarks Chrome accepted, and clears the query", async () => {
+    stub.failBookmarkUrls.add("https://b.com");
+    const res = await runAction("bookmarkall", ctx());
+    expect(res!.message).toMatch(/^Bookmarked 2 of 3 tab\(s\) in "Tabs /);
+    expect(res!.acted).toBe(true);
+    expect(stub.bookmarksCreated.map((b) => b.url)).toEqual([undefined, "https://a.com", "https://c.com"]);
+  });
+
+  it("leaves no empty folder when Chrome refuses every bookmark", async () => {
+    for (const u of ["https://a.com", "https://b.com", "https://c.com"]) stub.failBookmarkUrls.add(u);
+    expect(await runAction("bookmarkall", ctx())).toEqual({ message: "Chrome could not bookmark these tabs", acted: false });
+    expect(stub.bookmarksCreated).toEqual([]);
+  });
+
+  it("says so when Chrome refuses the screenshot", async () => {
+    stub.captureError = "Either the '<all_urls>' or 'activeTab' permission is required.";
+    expect(await runAction("screenshot", ctx())).toEqual({ message: "Click the TabOrdo icon on this tab first, then capture again", acted: false });
+    stub.openTabs[0].url = "chrome://settings";
+    expect(await runAction("screenshot", ctx())).toEqual({ message: "Chrome does not let extensions capture this page", acted: false });
+    // Chrome allows two captures a second; that is not a refusal of the page.
+    stub.captureError = "This request exceeds the MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND quota.";
+    expect(await runAction("screenshot", ctx())).toEqual({ message: "Too fast: wait a second, then capture again", acted: false });
+  });
+
+  it("opens the active tab in an incognito window", async () => {
+    expect(await runAction("private", ctx())).toEqual({ acted: false, closePopup: true });
+    expect(stub.windowsCreated).toEqual([{ url: "https://a.com", incognito: true }]);
+  });
+
+  it("minimizes, and toggles maximize", async () => {
+    expect(await runAction("minimize", ctx())).toEqual({ acted: false, closePopup: true });
+    expect((await runAction("maximize", ctx()))!.message).toBe("Maximized");
+    expect((await runAction("maximize", ctx()))!.message).toBe("Restored window size");
+    expect(stub.windowUpdates.map((u) => u.state)).toEqual(["minimized", "maximized", "normal"]);
+  });
+
+  it("closes the current window with its tabs, and only that window", async () => {
+    stub.openTabs.push({ id: 9, url: "https://z.com", title: "Z", pinned: false, windowId: 2, groupId: -1, index: 0 });
+    expect(await runAction("closewindow", ctx())).toEqual({ acted: false, closePopup: true });
+    expect(stub.windowsRemoved).toEqual([1]);
+    expect(stub.openTabs.map((t) => t.id)).toEqual([9]);
+  });
+
+  it("opens Chrome's permission page for the active tab's site, and only for a web page", async () => {
+    expect(await runAction("sitesettings", ctx())).toEqual({ acted: false, closePopup: true });
+    expect(stub.created.at(-1)).toEqual({ url: "chrome://settings/content/siteDetails?site=https%3A%2F%2Fa.com" });
+    stub.openTabs[0].url = "chrome://extensions";
+    expect(await runAction("sitesettings", ctx())).toEqual({ message: "No site settings for this page", acted: false });
+  });
+
+  it("opens Chrome's own pages", async () => {
+    const pages: Record<string, string> = {
+      history: "chrome://history", downloads: "chrome://downloads", bookmarks: "chrome://bookmarks",
+      settings: "chrome://settings", extensions: "chrome://extensions",
+      passwords: "chrome://password-manager/passwords", cleardata: "chrome://settings/clearBrowserData",
+      shortcuts: "chrome://extensions/shortcuts", othertabs: "chrome://history/syncedTabs", flags: "chrome://flags",
+      version: "chrome://version", about: "chrome://settings/help", searchengines: "chrome://settings/searchEngines",
+      autofill: "chrome://settings/autofill", privacy: "chrome://settings/privacy",
+    };
+    for (const [id, url] of Object.entries(pages)) {
+      expect(await runAction(id, ctx()), id).toEqual({ acted: false, closePopup: true });
+      expect(stub.created.at(-1), id).toEqual({ url });
+    }
   });
 });

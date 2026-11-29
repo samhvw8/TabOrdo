@@ -9,7 +9,7 @@ import { findDuplicateGroups } from "./tabs/index.ts";
 import { regexSearch, type SearchResult } from "./search.ts";
 import type { TabSearch } from "./tabsearch.ts";
 import type { ReadingListEntry } from "./readinglist.ts";
-import { ACTION_COMMANDS } from "./commands.ts";
+import { ACTION_COMMANDS, searchCommands, type CommandDefinition } from "./commands.ts";
 
 /** What a view is resolved against: the popup's last tab load, plus whatever that view read. */
 export interface ViewContext {
@@ -226,6 +226,10 @@ function sharedGroupTabs(ctx: ViewContext): SearchResult[] {
  * and @triage and a bookmarks-only match both open on one.
  */
 export function firstSelectable(rows: SearchResult[]): number {
+  // A command row is the default only when nothing else matched: Enter on a fresh list must
+  // open the tab, bookmark or history row the words found, never run a command in its place.
+  const real = rows.findIndex((r) => r.type !== "divider" && r.type !== "command");
+  if (real >= 0) return real;
   const i = rows.findIndex((r) => r.type !== "divider");
   return i < 0 ? 0 : i;
 }
@@ -247,4 +251,25 @@ export function nextSelectable(rows: SearchResult[], from: number, dir: 1 | -1):
     if (rows[i].type !== "divider") return i;
   }
   return from;
+}
+
+/** Result rows for commands: the description is the title, and picking one runs or fills `command`. */
+export function commandRows(cmds: CommandDefinition[]): SearchResult[] {
+  return cmds.map((c) => ({ type: "command", id: `cmd-${c.prefix}`, title: c.description, url: "", command: c.prefix }));
+}
+
+/** How many commands a plain query lists under its tabs. The ">" list has no cap. */
+export const MIXED_COMMAND_LIMIT = 4;
+
+/**
+ * The "Commands" section a plain query shows under its tab matches. It always comes after the
+ * tabs, so a command never takes the first row from a tab: Enter still switches tabs whenever
+ * one matched. Nothing for a query under three characters, where too many ids would match.
+ */
+export function mixedCommandRows(q: string): SearchResult[] {
+  const typed = q.trim();
+  if (typed.length < 3) return [];
+  const cmds = searchCommands(typed, { strict: true, limit: MIXED_COMMAND_LIMIT });
+  if (cmds.length === 0) return [];
+  return [{ type: "divider", id: "div-commands", title: "Commands", url: "" }, ...commandRows(cmds)];
 }

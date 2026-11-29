@@ -26,6 +26,11 @@
     if (autofocus) inputEl?.focus();
   });
 
+  /** For a caller that filled the value after a click took focus off the input. */
+  export function focus() {
+    inputEl?.focus();
+  }
+
   // The command overlay is painted on top of a transparent-text input. The caret is placed
   // by the input's own glyphs, so the overlay must use the same font, weight and box (border
   // included); any width difference shows as drift between the text and the caret. It also
@@ -42,6 +47,8 @@
   });
 
   let cmdPart = $derived((() => {
+    // ">" takes no word after it: the whole rest is the command search.
+    if (value.startsWith(">")) return { cmd: ">", rest: value.slice(1) };
     const m = value.match(/^(\/\w+|@\w?)(\s.*)?$/);
     return m ? { cmd: m[1], rest: m[2] || "" } : null;
   })());

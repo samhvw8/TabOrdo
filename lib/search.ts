@@ -5,7 +5,7 @@ import { hasNestedQuantifier } from "./rules.ts";
 import { TRIAGE_COMMANDS } from "./commands.ts";
 
 export interface SearchResult {
-  type: "tab" | "bookmark" | "history" | "divider";
+  type: "tab" | "bookmark" | "history" | "divider" | "command";
   id: string;
   title: string;
   url: string;
@@ -21,6 +21,8 @@ export interface SearchResult {
   discarded?: boolean;
   frozen?: boolean;
   muted?: boolean;
+  /** A command row: the action id that picking it runs, or fills the input with. */
+  command?: string;
 }
 
 const fuzzy = new uFuzzy({

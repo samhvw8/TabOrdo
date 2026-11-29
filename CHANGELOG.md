@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **Commands in the search list** — a plain query now lists matching commands under the tabs it found. Tabs always come first, so Enter still switches to a tab when one matched
+- **`>` command mode** — start with `>` to search commands only, by what they do: `> clear browsing`, `> dup`. A command that is safe to run at once runs on Enter; any other fills the input as `/command ` so you see its targets first
+- **Chrome menu commands** — `/newtab`, `/newwindow`, `/incognito`, `/duplicate`, `/bookmark`, `/zoomin`, `/zoomout`, `/zoomreset`, `/fullscreen`, `/print`, `/screenshot`, `/copyurl`, and `/history`, `/downloads`, `/bookmarks`, `/settings`, `/extensions`, `/passwords`, `/cleardata` for Chrome's own pages. No new permissions
+- **More Chrome commands** — `/back`, `/forward`, `/hardreload`, `/copytitle`, `/copymd` (Markdown link), `/copyall` (URLs of the window or of matching tabs), `/bookmarkall`, `/private` (this tab in incognito), `/minimize`, `/maximize`, `/closewindow`, `/sitesettings`, and `/shortcuts`, `/othertabs`, `/flags`, `/version`, `/about`, `/searchengines`, `/autofill`, `/privacy` for more Chrome pages
+
 ## 0.12.2 — 2026-11-25
 
 ### Bug Fixes

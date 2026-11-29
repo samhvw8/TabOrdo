@@ -6,10 +6,10 @@
   import { getArchiveCount } from "../../lib/archive.ts";
   import { tabsToSearchItems, searchBookmarks, searchHistory, parseCommand, highlightSegments, type SearchResult } from "../../lib/search.ts";
   import { createTabSearch, type TabSearch } from "../../lib/tabsearch.ts";
-  import { resolveView, readingListRows, duplicateTabs, firstSelectable, nextSelectable, ACTION_PREFIXES, type ViewContext } from "../../lib/views.ts";
+  import { resolveView, readingListRows, duplicateTabs, firstSelectable, nextSelectable, commandRows, mixedCommandRows, ACTION_PREFIXES, type ViewContext } from "../../lib/views.ts";
   import { createDebouncer } from "../../lib/debounce.ts";
   import { updateConfig, type AutomationFlag, type AutomationFlags } from "../../lib/rules.ts";
-  import { matchCommands, ALL_COMMANDS, TRIAGE_COMMANDS, type CommandDefinition } from "../../lib/commands.ts";
+  import { matchCommands, searchCommands, commandModeQuery, ALL_COMMANDS, TRIAGE_COMMANDS, INSTANT_COMMANDS, type CommandDefinition } from "../../lib/commands.ts";
   import { snapshotBeforeGroup, executeUndo, hasUndo, touchesUndoStack } from "../../lib/undo.ts";
   import { hasSavedWorkspace, loadTabsFromText } from "../../lib/workspace.ts";
   import { getReadingList } from "../../lib/readinglist.ts";
@@ -102,6 +102,7 @@
   let aiProgress = $state<AIGroupProgress>(defaultProgress());
   // Bookmark and history lookups: the rows under a plain query, and the /b and /h lists.
   const lookup = createDebouncer(200);
+  let searchInput = $state<{ focus: () => void } | undefined>();
   let pendingConfirm = $state<string | null>(null);
   let confirmTimer: ReturnType<typeof setTimeout> | undefined;
   let actionLog = $state<ActionLogEntry[]>([]);
@@ -399,6 +400,17 @@
     loading = false;
     if (prefixSource && prefixSource.prefix !== prefix) prefixSource = null;
 
+    // ">" is the explicit command mode: commands only, found by what they do.
+    const commandQuery = commandModeQuery(query);
+    if (commandQuery !== null) {
+      highlightQuery = commandQuery;
+      commandHints = [];
+      paletteMode = "search";
+      results = commandRows(searchCommands(commandQuery));
+      selectedIndex = firstSelectable(results);
+      return;
+    }
+
     if ((query.startsWith("/") || query.startsWith("@")) && !query.includes(" ")) {
       commandHints = matchCommands(query);
       if (commandHints.length > 0) {
@@ -417,7 +429,8 @@
     } else if (prefix) {
       handlePrefixSearch(prefix, searchQuery);
     } else {
-      results = tabSearch.rank(query);
+      // Tabs first, then the commands the words match: Enter still goes to a tab when one matched.
+      results = [...tabSearch.rank(query), ...mixedCommandRows(query)];
 
       if (query.trim().length >= 2) {
         const capturedQuery = query;
@@ -432,6 +445,7 @@
           const freshTabResults = tabSearch.rank(capturedQuery);
           results = [
             ...freshTabResults,
+            ...mixedCommandRows(capturedQuery),
             ...(bookmarkResults.length > 0 ? [{ type: "divider" as const, id: "div-bookmarks", title: "Bookmarks", url: "" }, ...bookmarkResults] : []),
             ...(historyResults.length > 0 ? [{ type: "divider" as const, id: "div-history", title: "History", url: "" }, ...historyResults] : []),
           ];
@@ -669,7 +683,21 @@
     }
   }
 
+  /** A command row: run it when it needs no argument, else hand it to the input as "/id ". */
+  function selectCommand(id: string) {
+    if (INSTANT_COMMANDS.has(id)) void handleActionCommand(id, "");
+    else {
+      setQuery(`/${id} `);
+    }
+  }
+
   async function handleSelect(item: SearchResult) {
+    if (item.type === "command") {
+      if (item.command) selectCommand(item.command);
+      // A click on the row took focus from the input; the next key belongs there again.
+      searchInput?.focus();
+      return;
+    }
     try {
       if (item.tabId) { await switchToTab(item.tabId); window.close(); }
       else if (item.url) { await chrome.tabs.create({ url: item.url }); window.close(); }
@@ -950,9 +978,10 @@
   <div class="flex items-center gap-1.5 px-3 pt-3 pb-2">
     <div class="flex-1 min-w-0">
     <SearchInput
+      bind:this={searchInput}
       bind:value={query}
       oninput={onQueryChange}
-      placeholder="Search tabs... (/ commands, @ triage)"
+      placeholder="Search tabs and commands... (> / @)"
       autofocus={searchAutofocus}
       listboxId={RESULTS_LISTBOX_ID}
       expanded={paletteVisible && paletteMode === "search" && results.length > 0}
@@ -990,6 +1019,12 @@
           } else if (prefix === "b" || prefix === "h") {
             // The list only exists once the debounced lookup has run: without the flush, Enter
             // inside the 200 ms after typing opened nothing, or the previous query's row.
+            void lookup.flush().then(() => { if (results[selectedIndex]) handleSelect(results[selectedIndex]); });
+          } else if (results[selectedIndex]?.type === "command") {
+            // A command row is the default only while nothing else matched, and the bookmark and
+            // history rows may still be on their way, waiting on the timer or already in flight
+            // (`pending` is false then). flush waits for both and does nothing when the list has
+            // settled, so Enter opens the page the words found and does not run a command.
             void lookup.flush().then(() => { if (results[selectedIndex]) handleSelect(results[selectedIndex]); });
           } else if (results[selectedIndex]) {
             handleSelect(results[selectedIndex]);
@@ -1216,7 +1251,7 @@
     {#if paletteMode === "commands"}
       <CommandHints commands={commandHints} {selectedIndex} onselect={handleCommandSelect} />
     {:else}
-      <ResultList {results} {selectedIndex} {loading} {currentWindowId} windowIds={windows.map(w => w.windowId)} query={highlightQuery} listboxId={RESULTS_LISTBOX_ID} onselect={handleSelect} onclose={handleClose} />
+      <ResultList {results} {selectedIndex} {loading} {currentWindowId} windowIds={windows.map(w => w.windowId)} query={highlightQuery} listboxId={RESULTS_LISTBOX_ID} emptyText={query.startsWith(">") ? "No matching commands" : "No matching tabs"} onselect={handleSelect} onclose={handleClose} />
     {/if}
   {:else}
     <!-- Dashboard mode -->

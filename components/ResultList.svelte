@@ -12,6 +12,7 @@
     windowIds = [] as number[],
     query = "",
     listboxId = "palette-results",
+    emptyText = "No matching tabs",
     onselect,
     onclose,
   }: {
@@ -22,6 +23,7 @@
     windowIds?: number[];
     query?: string;
     listboxId?: string;
+    emptyText?: string;
     onselect: (item: SearchResult) => void;
     onclose: (item: SearchResult) => void;
   } = $props();
@@ -53,7 +55,7 @@
   {:else if results.length === 0}
     <div class="flex flex-col items-center justify-center py-10 gap-2">
       <svg class="text-text-muted/50" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M8 11h6"/></svg>
-      <span class="text-text-muted text-xs">No matching tabs</span>
+      <span class="text-text-muted text-xs">{emptyText}</span>
       <span class="text-text-muted/50 text-[10px]">Try a different search or press Esc to clear</span>
     </div>
   {:else}
@@ -78,7 +80,9 @@
         onclick={() => onselect(item)}
         onkeydown={(e) => { if (e.key === 'Enter') onselect(item); }}
       >
-        {#if item.favIconUrl}
+        {#if item.type === "command"}
+          <span class="w-4 h-4 shrink-0 text-center font-mono text-xs leading-4 font-semibold text-primary" aria-hidden="true">&gt;</span>
+        {:else if item.favIconUrl}
           <img
             src={item.favIconUrl}
             alt=""
@@ -110,7 +114,7 @@
             <span class="truncate text-sm text-text">{#each highlightSegments(item.title || "Untitled", query) as seg}{#if seg.matched}<span class="text-primary font-semibold">{seg.text}</span>{:else}{seg.text}{/if}{/each}</span>
           </div>
           <div class="truncate text-xs text-text-muted">
-            {getFullHostname(item.url)}
+            {#if item.type === "command"}<span class="font-mono">/{item.command}</span>{:else}{getFullHostname(item.url)}{/if}
             {#if item.groupTitle}
               <span class="ml-1 text-[10px] opacity-70">• {item.groupTitle}</span>
             {/if}
