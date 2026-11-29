@@ -124,6 +124,7 @@ Group titles sit in both haystacks, so a group-name hit ranks as a title hit, an
 
 | Source | Reached by | Ranking |
 |--------|-----------|---------|
+| Commands | Plain query of 2+ chars: up to 4 action commands under a "Commands" divider, after the tabs and before the bookmark and history rows; synchronous, so they show on the keystroke ([command palette](/features/command-palette.md)) | Id matches first, then table order |
 | Bookmarks | Plain query of 2+ chars: 5 results after a 200 ms debounce, appended under a divider. `/b`: up to 20, on the same 200 ms debounce | Chrome's `bookmarks.search` order[^popup-app][^search-ts] |
 | History | Same, via `history.search`. `/h`: up to 20, debounced like `/b` | Chrome's order[^popup-app] |
 | Reading List (`/rl`) | `readingList.query({})` once per visit to the prefix; read items prefixed `✓ ` | `rankView`: `rankedSearch`, no recency[^popup-app][^views-ts][^readinglist-ts] |

@@ -1,5 +1,11 @@
 # Update Log
 
+## 2026-11-29
+* **Fix**: `/print` and `/screenshot` say how to get the `activeTab` grant back when a web page is refused, and `/screenshot` names the capture quota. The mixed list accepts one rare description word. The stub records injected functions and can fail `windows.create`, `tabs.reload` and a capture with a chosen message — [command palette](/features/command-palette.md), [chrome stub](/testing/chrome-stub.md).
+* **Fix**: Review pass on the command rows before release. A command row is the default selection only when no tab, bookmark or history row matched; the mixed list matches one word against command ids only and starts at 3 characters; the query is split on punctuation; `/bookmark` and `/bookmarkall` clear the query; `/screenshot` reports a refused capture; a clicked command row returns focus to the input — [command palette](/features/command-palette.md), [chrome stub](/testing/chrome-stub.md).
+* **Update**: 20 more Browser commands (back, forward, hard reload, copy title / Markdown link / all URLs, bookmark all, open in incognito, minimize, maximize, close window, site settings, 8 more `chrome://` pages), each path checked in Chrome for Testing 157. The stub gained `tabs.goBack`/`goForward`, `windows.remove` and a `bypassCache` recorder — [command palette](/features/command-palette.md), [chrome stub](/testing/chrome-stub.md).
+* **Update**: Commands are result rows now. A plain query lists up to 4 matching commands under its tabs (`mixedCommandRows`), and `>` searches commands only by description (`searchCommands`). Rows marked `instant` run on pick; the rest fill the input as `/id `. New `Browser` cluster with 19 commands for Chrome menu items (new tab/window/incognito, duplicate, bookmark, zoom, full screen, print, screenshot, copy URL, and `chrome://` pages), with no new permission. The stub gained `tabs.duplicate`, zoom, `captureVisibleTab`, `bookmarks.create` and `windows.get` — [command palette](/features/command-palette.md), [chrome stub](/testing/chrome-stub.md).
+
 ## 2026-11-22
 * **Fix**: `normalizeUrl` in `lib/tabs/dedup.ts` now strips trailing slashes on non-root paths (`/path/` → `/path`) and strips `#...` hash fragments so trailing-slash and hash variants dedupe under the existing survivor policy — [dedup](/features/dedup.md).
 

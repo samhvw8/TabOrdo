@@ -66,6 +66,7 @@ sources:
 | `tabs.onUpdated` | `addListener` only, into `tabUpdatedListeners`. Nothing but a pin change from `tabs.update` fires it.[^stub] |
 | `windows.getCurrent` / `windows.getAll` | `windows` entries carry optional `type` (default `normal`) and `incognito` (default false). `getCurrent` returns the `currentWindowId` entry; `getAll({ windowTypes })` filters by type.[^stub] |
 | `windows.create({ tabId })` | Detaching a tab into a new window drops its group, like a cross-window move.[^stub] |
+| `windows.remove` | Removes the window and every tab in it; rejects an unknown id.[^stub] |
 | `storage.local` / `storage.session` | `get(null)` returns the whole area (recorded as `"*"`). `getKeys` (Chrome 130+) returns names only (recorded as `"<keys>"`). `set` structured-clones. `onChanged` listeners are called on a microtask, not inline.[^stub] |
 
 # Knobs and recorders
@@ -77,8 +78,13 @@ sources:
 | `failGroup` | `tabs.group` rejects.[^stub] |
 | `failCreateUrls` | `tabs.create` rejects for those URLs.[^stub] |
 | `failScriptingIds` | `scripting.executeScript` rejects, as it does without host permissions.[^stub] |
+| `failBookmarkUrls` | `bookmarks.create` rejects for those URLs.[^stub] |
+| `captureError` | When set, `tabs.captureVisibleTab` rejects with that message (missing `activeTab` grant, capture quota).[^stub] |
+| `failWindowCreate` | `windows.create` rejects.[^stub] |
+| `failReloadIds` | `tabs.reload` rejects for those tabs.[^stub] |
+| `failNavigateIds` | `tabs.goBack` and `tabs.goForward` reject with "Cannot find a next page in history.", Chrome 157's message for both directions.[^stub] |
 
-Recorders: `created`, `removedIds`, `ungroupedIds`, `discardedIds`, `reloadedIds`, `scriptedIds`, `moves`, `groupMoves`, `groupUpdates`, `tabUpdates`, `storageReads`, `changeListeners`, `tabUpdatedListeners`.[^stub]
+Recorders: `created`, `removedIds`, `ungroupedIds`, `discardedIds`, `reloadedIds`, `scriptedIds`, `moves`, `groupMoves`, `groupUpdates`, `tabUpdates`, `bookmarksCreated`, `windowsCreated`, `windowsRemoved`, `windowUpdates`, `hardReloadedIds` (a `tabs.reload` with `bypassCache`), `scriptedFuncs` (the `func` of each accepted `executeScript`, for a test to run), `navigations`, `storageReads`, `changeListeners`, `tabUpdatedListeners`.[^stub] `zoom` holds a zoom factor per tab id (a missing tab is at 1, and `setZoom(id, 0)` resets it, as in Chrome), and `capture` is what `tabs.captureVisibleTab` returns.[^stub]
 
 A stub tab carries `audible`, `discarded` and `frozen` when a test sets them, for the discard rule. Nothing in the stub changes them: `tabs.discard` only records.[^stub]
 

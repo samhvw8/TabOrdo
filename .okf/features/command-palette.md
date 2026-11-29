@@ -1,10 +1,11 @@
 ---
 type: Feature
 title: Command palette and dashboard actions
-description: How slash commands, @ triage views and dashboard tiles are registered, dispatched to one handler per command, confirmed, and extended.
+description: How slash commands, the > command mode, commands mixed into plain search, @ triage views and dashboard tiles are registered, dispatched to one handler per command, confirmed, and extended.
+keywords: [command mode, ">", mixed results, chrome menu, browser commands, zoom, new tab, incognito, instant command]
 resource: https://github.com/samhvw8/TabOrdo/blob/main/lib/actions.ts
 tags: [command-palette, dashboard, actions, triage]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-18T08:25:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-11-29T11:00:00Z }
 sources:
   - id: commands-ts
     resource: https://github.com/samhvw8/TabOrdo/blob/main/lib/commands.ts
@@ -66,7 +67,7 @@ sources:
 
 # Overview
 
-The palette (the `Cmd+E` popup, and the same component mounted in the side panel) takes plain text for [ranked search](/features/search.md), `/command [text]` for actions and searches, and `@view [text]` for triage. The dashboard beneath it exposes many of the same actions as tiles. One table drives both:
+The palette (the `Cmd+E` popup, and the same component mounted in the side panel) takes plain text for [ranked search](/features/search.md) with matching commands listed under the tabs, `>text` for commands only, `/command [text]` for actions and searches, and `@view [text]` for triage. The dashboard beneath it exposes many of the same actions as tiles. One table drives both:
 
 | What | File | Holds |
 |------|------|-------|
@@ -90,6 +91,37 @@ The triage views live in `lib/views.ts` (see Triage views below).[^views-ts] The
 - Hints show only while the input has no space. `Tab` completes the highlighted hint; `Enter` on a parsed action prefix runs it.[^popup-app]
 - `Alt+Enter` (Option+Enter on macOS) on a bare action command adds the command's alt argument (`typedActionQuery` and `altArgument` in `lib/dashboard.ts`): `/sort` runs `/sort recent`; `/lock`, `/lockgroup` and their aliases `/pin`, `/pingroup` run with `^`. A command with no tile of its own takes the alt of the alias row that carries its tile. Only an alt that keeps the same command counts. An alt that swaps to another command (`/closeleft` → `/closeright`, `/save` → `/load`) stays on the tile, because from the keyboard it would do the opposite of what was typed with no confirm and no relabelled face. `/lock ^` does not toggle a lock off as the Lock Tab tile's alt-click does. Typed text after the command wins over Alt. Ctrl+Enter is not an alt here.[^popup-app][^dashboard-ts]
 - The Help panel lists every command through the same `CommandHints` component, with no row highlighted; picking one fills the palette as a hint does.[^popup-app]
+
+## Commands in the result list (plain text and `>`)
+
+Commands also appear as result rows (`SearchResult.type === "command"`, the description as title, `/id` as subtitle), built by `commandRows` in `lib/views.ts` from `searchCommands` in `lib/commands.ts`.[^views-ts][^commands-ts]
+
+| Input | List | Matching |
+|-------|------|----------|
+| Plain text, 2+ characters | Tabs, then a "Commands" divider with up to `MIXED_COMMAND_LIMIT` (4) rows (`mixedCommandRows`), then the debounced bookmark and history tail | Strict: every typed word must start a word of the id or description |
+| `>` + text (`commandModeQuery`) | Commands only, no cap; bare `>` lists every visible action in table order | Word-prefix, then substring, then a typed word of 3+ letters whose letters appear in order inside one word with the same first letter (`fullscrn`) |
+
+- Commands whose id starts with the first typed word come first; the rest keep table order.[^commands-ts]
+- The command section always follows the tabs. That is the rule that makes the mixed list safe: a command never takes the first row from a tab, so Enter still switches tabs whenever one matched.[^views-ts][^views-test]
+- Picking a command row (`selectCommand`): a row marked `instant` in the table runs through `handleActionCommand(id, "")`. Any other row fills the input with `/id `, where the target preview and the second Enter apply as for a typed command. So a command that closes tabs or acts on matches never runs from a result row.[^popup-app][^commands-test]
+- The default row (`firstSelectable`) is the first tab, bookmark or history row. A command row is the default only when nothing else matched, and Enter on a default command row waits for the pending bookmark and history lookup first (`lookup.flush`). Before this rule, `min` + Enter with no tab match minimized the window in place of opening the history entry the words found.[^popup-app][^views-test]
+- The mixed list is `searchCommands(..., { strict: true })` on a query of 3 characters or more. One typed word must start a command id, also when the id is typed as words (`zoom in`, `hard reload`). Two words or more, each of 3 letters or more, may match the description (`clear browsing`). Matched against descriptions, one ordinary word such as `tab`, `open` or `chrome` listed four unrelated commands under every tab search. One word of 5 letters or more also counts when at most 2 commands have it in their description (`markdown` → `/copymd`, `volume` → `/vol`), so a rare word finds its command and `active` finds none. The typed query is split on punctuation, as the descriptions are.[^commands-ts][^commands-test]
+- `/print` and `/screenshot` need the `activeTab` grant ([no host permissions](/decisions/no-host-permissions.md)). Chrome 157 refuses without it: `captureVisibleTab` with "Either the '<all_urls>' or 'activeTab' permission is required." and `executeScript` with "Cannot access contents of url". The side panel outlives its grant after a tab switch, so `pageRefusal` tells the user to click the TabOrdo icon on a web page, and says Chrome does not allow it on any other page. `sidePanel.open` cannot be driven over CDP (it needs a real user gesture), so the panel itself is checked by hand.[^actions-ts][^actions-test]
+- A handler that creates something (`/bookmark`, `/bookmarkall`) returns `acted: true` so the query clears and a second Enter cannot repeat it. Handlers made to repeat (`/zoomin`, `/back`) return `acted: false`.[^actions-ts]
+- `instant` means "takes no argument and is safe to run at once": every Browser command, plus `/parent`, `/collapse`, `/restore`, `/sidepanel`, `/feedback`.[^commands-ts]
+- Only action commands are searched; hidden rows and aliases stay out. `/b`, `/h` and the `@` views are not in these lists.[^commands-ts]
+
+**Browser commands** (cluster `Browser`) cover the parts of Chrome's own menu an extension can reach: `/newtab`, `/newwindow`, `/incognito`, `/duplicate`, `/bookmark`, `/zoomin`, `/zoomout`, `/zoomreset`, `/fullscreen`, `/print`, `/screenshot`, `/copyurl`, and `/history`, `/downloads`, `/bookmarks`, `/settings`, `/extensions`, `/passwords`, `/cleardata`, which open `chrome://` pages. They need no new permission ([no host permissions](/decisions/no-host-permissions.md)). Chrome has no extension API for Find in page, Cast, Translate, DevTools, Task manager or profiles, so those are absent.[^actions-ts]
+
+A second batch on 2026-11-29 added `/back`, `/forward`, `/hardreload`, `/copytitle`, `/copymd`, `/copyall`, `/bookmarkall`, `/private`, `/minimize`, `/maximize`, `/closewindow`, `/sitesettings`, and the pages `/shortcuts`, `/othertabs`, `/flags`, `/version`, `/about`, `/searchengines`, `/autofill`, `/privacy`. Three rules hold for them:[^actions-ts]
+
+- `/hardreload` and `/copyall` take matches. Bare, they act on the active tab and on every tab of the window. A query that matched nothing does nothing; it never falls through to the bare behaviour.
+- `/closewindow` is the only Browser command that is not `instant`: a pick fills `/closewindow ` and Enter confirms.
+- Every `chrome://` path was opened in Chrome for Testing 157 before it shipped. An unknown `chrome://settings/...` route redirects to `chrome://settings/` without an error, so a wrong path fails silently. `chrome://discards` was dropped: Chrome answers "Internal debugging pages are currently disabled." `windows.create({ url, incognito: true })` works without incognito access and resolves with no window.
+
+- Zoom steps along Chrome's own stops (`ZOOM_STEPS`) and returns `acted: false`, so the query stays and Enter steps again.[^actions-ts]
+- `/print` injects a deferred `window.print()`: the call blocks its script while the dialog is open, and an awaited one would hold the bulk lock. Like `/vol`, it reaches only the tab the palette was opened on and never a `chrome://` page; a refusal is reported.[^actions-ts]
+- `/screenshot` (`tabs.captureVisibleTab`) relies on `activeTab` too, and saves through a download link in the popup document.[^actions-ts]
 
 ## Running an action (`handleActionCommand`)
 
@@ -177,7 +209,7 @@ All triage views are rows in one `TRIAGE_CATEGORIES` table; text after a view re
 
 # Adding a command end to end
 
-1. `lib/commands.ts`: add a row to `ACTIONS` with its `id`, `description`, `group` and `color`. Its position sets its place in the palette and the More panel.
+1. `lib/commands.ts`: add a row to `ACTIONS` with its `id`, `description`, `group` and `color`. Its position sets its place in the palette and the More panel. The description is also the row title and the search text in the mixed and `>` lists, so start it with the verb a user would type. Add `instant: true` only when the command takes no argument and cannot close tabs or scatter the window.
 2. `lib/actions.ts`: add the handler to `ACTION_HANDLERS`; `npm run check` fails until you do. Close only through `closeTabs`, call `snapshotBeforeGroup()` before regrouping or moving, and set `acted` when the popup should clear the query and reload.
 3. `lib/actions.test.ts`: cover it against the [chrome stub](/testing/chrome-stub.md).
 4. For a tile: give the row a `tile` (an icon at least; `confirm` if it closes tabs or scatters the window), and optionally an `alt`. It appears in the More panel and runs its handler with no change to `App.svelte`. If the tile should do something other than the bare command, mark it `own` and add a `TILE_HANDLERS` entry.
@@ -187,13 +219,15 @@ All triage views are rows in one `TRIAGE_CATEGORIES` table; text after a view re
 
 | File | Guards |
 |------|--------|
-| `lib/actions.test.ts` | Dispatch, aliases, `runTile`, per-handler behaviour, the group-header snapshot[^actions-test] |
+| `lib/actions.test.ts` | Dispatch, aliases, `runTile`, per-handler behaviour, the Browser commands, the group-header snapshot[^actions-test] |
 | `lib/dashboard.test.ts` | Stored tile ids still resolve, tile faces, alt symmetry, the Sort tile's alt, `altArgument` (every alt row, aliases), `typedActionQuery`, More panel filter ranking and typo tolerance[^dashboard-test] |
-| `lib/commands.test.ts` | `matchCommands` browse, aliases, fuzzy; unique row ids[^commands-test] |
+| `lib/commands.test.ts` | `matchCommands` browse, aliases, fuzzy; unique row ids; `searchCommands` order, strict mode and fallbacks; `commandModeQuery`; no closing or match-taking command is `instant`[^commands-test] |
+| `lib/views.test.ts` | `mixedCommandRows`: divider, cap, short queries, and a tab match staying the first selectable row[^views-test] |
 
 # Related
 
 - [Architecture overview](/architecture/overview.md), [tab closing](/architecture/tab-closing.md), [undo stack](/architecture/undo-stack.md)
+- [No host permissions](/decisions/no-host-permissions.md)
 - [Dedup](/features/dedup.md), [archive](/features/archive.md), [focus and workspaces](/features/focus-workspaces.md), [position locks](/features/position-locks.md)
 
 [^commands-ts]: lib/commands.ts
