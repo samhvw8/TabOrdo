@@ -58,6 +58,10 @@ sources:
     resource: https://github.com/samhvw8/TabOrdo/actions/runs/35174579836
     title: Publish to Chrome Web Store run for v0.7.3 (failed, 400 on the submit call)
     last_modified: 2026-09-17
+  - id: publish-run-0130
+    resource: https://github.com/samhvw8/TabOrdo/actions/runs/46272602125
+    title: Publish to Chrome Web Store run for v0.13.0 (attempt 1 failed on the privacy policy link, attempt 2 submitted)
+    last_modified: 2026-11-29
   - id: publish-run-080
     resource: https://github.com/samhvw8/TabOrdo/actions/runs/35740300825
     title: Publish to Chrome Web Store run for v0.8.0 (uploaded and submitted for review)
@@ -103,6 +107,7 @@ Conventional-commit subjects start in July 2026. Earlier history uses free-form 
 
 - **A green upload is not a release.** v0.7.0, v0.7.1 and v0.7.2 uploaded their ZIP, then the publish call returned 400 "Publish condition not met: … you must provide mandatory privacy information in the new Developer Dashboard", so none reached users.[^publish-run-072] v0.7.3 failed at the same call with another 400.[^publish-run-073] Fix the listing as [the store listing page](/processes/chrome-web-store-listing.md) describes, then rerun the failed run with `gh run rerun <run-id>`; it rebuilds from the same tag.
 - **v0.8.0 went through** (2026-09-22): the run's submit step logged "Uploading new ZIP file", then "Submitting for review" and passed. It still has to clear store review before users get it.[^publish-run-080]
+- **"Privacy policy link is not reachable" can be GitHub, not the listing.** The policy URL is a GitHub `blob` page. On 2026-11-29 GitHub answered 503 on every `blob` page for about a minute, and the v0.13.0 publish call returned 400 with that message. Check the URL with `curl -s -o /dev/null -w '%{http_code}' -L <url>`; when it answers 200 again, `gh run rerun <run-id> --failed` passes.[^publish-run-0130]
 - Check the "Publish to Chrome Web Store" run after every release; nothing else reports a failed submission.[^publish-yml]
 - **The `v0.6.0` GitHub Release is still a draft**, so it never published.[^releases] 0.6.0 had been dated and documented without being tagged.[^commit-docs-060]
 
@@ -128,5 +133,6 @@ Conventional-commit subjects start in July 2026. Earlier history uses free-form 
 [^git-history]: git log / git tag
 [^publish-run-073]: GitHub Actions run 35174579836
 [^publish-run-080]: GitHub Actions run 35740300825
+[^publish-run-0130]: GitHub Actions run 46272602125
 [^releases]: gh release list
 [^publish-run-072]: GitHub Actions run 32646251724
